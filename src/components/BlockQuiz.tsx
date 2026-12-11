@@ -2,13 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { SpeechRecognition, SpeechRecognitionEvent } from "./speech-types";
 import { QUESTIONS_1_TO_10 } from "./quiz-questions";
 import { useLearnerProfiles } from "@/hooks/use-learner-profiles";
-import type { FontMode, TextSizeMode, ThemeMode, UDLPreferences } from "@/lib/learner-profiles";
+import type { FontMode, MusicTrack, TextSizeMode, ThemeMode, UDLPreferences } from "@/lib/learner-profiles";
 import { LearnerAvatar } from "./LearnerAvatar";
 import { ScenarioVisual } from "./ScenarioVisual";
 import { ThekperHome } from "./ThekperHome";
 import { QuizResults } from "./QuizResults";
 import { ScoreJar } from "./ScoreJar";
 import { DEFAULT_PROGRESS, jarTokenCount, loadProgress, matchSpokenOption, saveProgress } from "@/lib/exam-session";
+import { MusicControls } from "./MusicControls";
+import { useBackgroundMusic } from "@/hooks/use-background-music";
 
 interface DragState {
   optionText: string;
@@ -20,7 +22,7 @@ interface DragState {
 const TWENTY_MINUTES_SECONDS = 20 * 60;
 
 export function BlockQuiz() {
-  const { profiles, activeProfile, isLoaded, storageAvailable, createProfile, signIn, signOut, changeAvatar, changePreferences, logActivity, saveAttempt, saveFeedback } = useLearnerProfiles();
+  const { profiles, activeProfile, isLoaded, storageAvailable, createProfile, signIn, signOut, changeAvatar, changePreferences, logActivity, saveAttempt, saveFeedback, changeAttemptJar } = useLearnerProfiles();
   const [studentName, setStudentName] = useState("");
   const [hasStarted, setHasStarted] = useState(false);
   const attemptIdRef = useRef<string | null>(null);
@@ -80,6 +82,7 @@ export function BlockQuiz() {
   const [currentIndex, setCurrentIndex] = useState(0);
   const [lockedAnswers, setLockedAnswers] = useState<Record<number, string>>({});
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [completedAt, setCompletedAt] = useState("");
   const [autoFlyingBlock, setAutoFlyingBlock] = useState<string | null>(null);
   const [spokenTranscript, setSpokenTranscript] = useState("");
   const [isListening, setIsListening] = useState(false);
@@ -90,6 +93,9 @@ export function BlockQuiz() {
   const [textSize, setTextSize] = useState<TextSizeMode>("normal");
   const [extraSpacing, setExtraSpacing] = useState(false);
   const [scenarioVisuals, setScenarioVisuals] = useState(true);
+  const [minimalistMode, setMinimalistMode] = useState(false);
+  const [musicEnabled, setMusicEnabled] = useState(false);
+  const [musicTrack, setMusicTrack] = useState<MusicTrack>("soft-ambient");
   const [readAloudEnabled, setReadAloudEnabled] = useState(true);
   const [speechEnabled, setSpeechEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -99,6 +105,7 @@ export function BlockQuiz() {
   const [micBlocked, setMicBlocked] = useState(false);
   const [confirmDialog, setConfirmDialog] = useState<"reset" | "submit" | null>(null);
   const restoredForRef = useRef<string | null>(null);
+  const musicMessage = useBackgroundMusic(musicEnabled, musicTrack);
 
   const blankSlotRef = useRef<HTMLSpanElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -170,6 +177,7 @@ export function BlockQuiz() {
     setSecondsLeft(session.secondsLeft);
     setFocusNotes(session.focusNotes);
     setIsSubmitted(session.isSubmitted);
+    setCompletedAt(session.completedAt ?? "");
     setHasStarted(true);
   }, [isLoaded, activeProfile?.id]);
 
@@ -191,6 +199,9 @@ export function BlockQuiz() {
     setExtraSpacing(preferences.extraSpacing);
     setSoundEnabled(preferences.soundEnabled);
     setScenarioVisuals(preferences.scenarioVisuals);
+    setMinimalistMode(preferences.minimalistMode);
+    setMusicEnabled(preferences.musicEnabled);
+    setMusicTrack(preferences.musicTrack);
     setReadAloudEnabled(preferences.readAloudEnabled);
     setSpeechEnabled(preferences.speechEnabled);
   }, [activeProfile]);
@@ -202,6 +213,9 @@ export function BlockQuiz() {
     if (patch.extraSpacing !== undefined) setExtraSpacing(patch.extraSpacing);
     if (patch.soundEnabled !== undefined) setSoundEnabled(patch.soundEnabled);
     if (patch.scenarioVisuals !== undefined) setScenarioVisuals(patch.scenarioVisuals);
+    if (patch.minimalistMode !== undefined) setMinimalistMode(patch.minimalistMode);
+    if (patch.musicEnabled !== undefined) setMusicEnabled(patch.musicEnabled);
+    if (patch.musicTrack !== undefined) setMusicTrack(patch.musicTrack);
     if (patch.readAloudEnabled !== undefined) setReadAloudEnabled(patch.readAloudEnabled);
     if (patch.speechEnabled !== undefined) setSpeechEnabled(patch.speechEnabled);
     changePreferences(patch);
@@ -211,10 +225,10 @@ export function BlockQuiz() {
     const id = activeProfile?.id;
     if (!id || restoredForRef.current !== id) return;
     const session = hasStarted && attemptIdRef.current
-      ? { attemptId: attemptIdRef.current, currentIndex, answers: lockedAnswers, secondsLeft, focusNotes, isSubmitted, completionRecorded: isSubmitted }
+      ? { attemptId: attemptIdRef.current, currentIndex, answers: lockedAnswers, secondsLeft, focusNotes, isSubmitted, completionRecorded: isSubmitted, ...(completedAt ? { completedAt } : {}) }
       : null;
     saveProgress(id, { session, jarToken });
-  }, [activeProfile?.id, hasStarted, currentIndex, lockedAnswers, secondsLeft, focusNotes, isSubmitted, jarToken]);
+  }, [activeProfile?.id, hasStarted, currentIndex, lockedAnswers, secondsLeft, focusNotes, isSubmitted, completedAt, jarToken]);
 
   const handleStartQuiz = () => {
     if (!activeProfile) return;
@@ -225,6 +239,7 @@ export function BlockQuiz() {
     setCurrentIndex(0);
     setLockedAnswers({});
     setIsSubmitted(false);
+    setCompletedAt("");
     setSpokenTranscript("");
     setAutoFlyingBlock(null);
     setFocusNotes(0);
@@ -241,6 +256,7 @@ export function BlockQuiz() {
     stopSpeech();
     setHasStarted(false);
     setIsSubmitted(false);
+    setCompletedAt("");
     setCurrentIndex(0);
     setLockedAnswers({});
     setDragState(null);
@@ -252,7 +268,7 @@ export function BlockQuiz() {
 
   const handleResetProgress = () => {
     setConfirmDialog(null);
-    logActivity("exam-started", "Started fresh: cleared saved exam progress on this device.");
+    logActivity("progress-reset", "Started fresh: cleared saved exam progress on this device after confirmation.");
     handleReturnHome();
   };
 
@@ -282,24 +298,29 @@ export function BlockQuiz() {
   const commitBlockToMissingSlot = useCallback(
     (optionText: string) => {
       if (isSubmitted) return;
+      const previous = lockedAnswers[currentQuestion.qNumber];
       stopSpeech();
       setSpeechDraft(null);
       setAutoFlyingBlock(optionText);
       playSound("blast");
       window.setTimeout(() => {
         setLockedAnswers((prev) => ({ ...prev, [currentQuestion.qNumber]: optionText }));
+        logActivity("answer-updated", `${previous ? "Updated" : "Selected"} Item ${currentQuestion.qNumber}: "${optionText}".${previous ? ` Previous choice: "${previous}".` : ""}`);
         setAutoFlyingBlock(null);
       }, 360);
     },
-    [currentQuestion.qNumber, isSubmitted, playSound, stopSpeech],
+    [currentQuestion.qNumber, isSubmitted, lockedAnswers, logActivity, playSound, stopSpeech],
   );
 
   const clearBlock = () => {
+    const previous = lockedAnswers[currentQuestion.qNumber];
+    if (!previous) return;
     setLockedAnswers((prev) => {
       const next = { ...prev };
       delete next[currentQuestion.qNumber];
       return next;
     });
+    logActivity("answer-updated", `Cleared Item ${currentQuestion.qNumber}. Previous choice: "${previous}".`);
   };
 
   const handleVoiceAnswer = () => {
@@ -401,6 +422,7 @@ export function BlockQuiz() {
     setConfirmDialog(null);
     stopSpeech();
     setSpeechDraft(null);
+    setCompletedAt(new Date().toISOString());
     setIsSubmitted(true);
     playSound("finish");
   };
@@ -421,6 +443,7 @@ export function BlockQuiz() {
     [lockedAnswers],
   );
   const lockedCount = Object.keys(lockedAnswers).length;
+  const currentPreferences = useMemo<UDLPreferences>(() => ({ theme, fontMode, textSize, extraSpacing, soundEnabled, scenarioVisuals, minimalistMode, readAloudEnabled, speechEnabled, musicEnabled, musicTrack }), [theme, fontMode, textSize, extraSpacing, soundEnabled, scenarioVisuals, minimalistMode, readAloudEnabled, speechEnabled, musicEnabled, musicTrack]);
 
   useEffect(() => {
     if (isSubmitted) window.scrollTo({ top: 0, behavior: "auto" });
@@ -431,17 +454,19 @@ export function BlockQuiz() {
     completionRecordedRef.current = true;
     saveAttempt({
       id: attemptIdRef.current,
-      completedAt: new Date().toISOString(),
+      completedAt: completedAt || new Date().toISOString(),
       score: matchedCount,
       total: QUESTIONS_1_TO_10.length,
       answered: lockedCount,
       timeUsedSeconds: TWENTY_MINUTES_SECONDS - secondsLeft,
       focusNotes,
       answers: lockedAnswers,
+      matchedItems: QUESTIONS_1_TO_10.filter((question) => lockedAnswers[question.qNumber] === question.correctAnswer).map((question) => question.qNumber),
+      jarTokensEarned: matchedCount,
+      jarToken,
+      preferences: { ...currentPreferences },
     });
-  }, [isSubmitted, activeProfile, saveAttempt, matchedCount, lockedCount, secondsLeft, focusNotes, lockedAnswers]);
-
-  const currentPreferences: UDLPreferences = { theme, fontMode, textSize, extraSpacing, soundEnabled, scenarioVisuals, readAloudEnabled, speechEnabled };
+  }, [isSubmitted, activeProfile, saveAttempt, matchedCount, lockedCount, secondsLeft, focusNotes, lockedAnswers, completedAt, jarToken, currentPreferences]);
 
   const badgeTitle = useMemo(() => {
     if (matchedCount >= 9) return "Block Blast Grandmaster";
@@ -489,6 +514,13 @@ export function BlockQuiz() {
 
   const activeFilledBlock = lockedBlockText ?? autoFlyingBlock;
   const isWholeBlock = Boolean(activeFilledBlock);
+  const resultCompletedAt = completedAt || activeProfile?.attempts.find((attempt) => attempt.id === attemptIdRef.current)?.completedAt || new Date().toISOString();
+
+  const handleJarTokenChange = (token: string) => {
+    setJarToken(token);
+    logActivity("jar-updated", `Chose ${token} for the results Score Jar.`);
+    if (isSubmitted && attemptIdRef.current) changeAttemptJar(attemptIdRef.current, token);
+  };
 
   return (
     <div
@@ -508,6 +540,7 @@ export function BlockQuiz() {
             {hasStarted && !isSubmitted && readAloudEnabled && <button type="button" onClick={handleReadAloud} className="rounded-lg bg-sky-500 px-2.5 py-1 font-bold text-slate-950 hover:bg-sky-400">{isSpeaking ? "Stop Voice" : "Read Aloud"}</button>}
             {hasStarted && !isSubmitted && speechEnabled && <button type="button" onClick={handleVoiceAnswer} disabled={Boolean(autoFlyingBlock) || isListening} title={!speechSupported ? "Voice input isn't available in this browser" : micBlocked ? "Microphone permission is off" : undefined} className={`rounded-lg px-2.5 py-1 font-bold ${isListening ? "bg-rose-500 text-white" : !speechSupported || micBlocked ? "border border-dashed border-fuchsia-400 text-fuchsia-600" : "bg-fuchsia-500 text-white hover:bg-fuchsia-400 disabled:opacity-40"}`}>{isListening ? "Listening..." : !speechSupported ? "Speak Answer (unavailable)" : micBlocked ? "Speak Answer (mic off)" : "Speak Answer"}</button>}
             <button type="button" onClick={() => updatePreferences({ soundEnabled: !soundEnabled })} className={`rounded-lg border px-2.5 py-1 font-semibold ${panelClass}`}>SFX: {soundEnabled ? "On" : "Off"}</button>
+            {hasStarted && <MusicControls compact enabled={musicEnabled} track={musicTrack} onChange={updatePreferences} />}
             <select aria-label="Font style" value={fontMode} onChange={(event) => updatePreferences({ fontMode: event.target.value as FontMode })} className={`rounded-lg border px-2 py-1 text-xs font-semibold ${theme === "arcade" ? "border-slate-500/40 bg-slate-800 text-white" : "border-stone-400 bg-white text-stone-900"}`}><option value="sans">Sans Font</option><option value="dyslexia">Dyslexia Font</option><option value="serif">Serif Font</option></select>
             <select aria-label="Color theme" value={theme} onChange={(event) => updatePreferences({ theme: event.target.value as ThemeMode })} className={`rounded-lg border px-2 py-1 text-xs font-semibold ${theme === "arcade" ? "border-slate-500/40 bg-slate-800 text-white" : "border-stone-400 bg-white text-stone-900"}`}><option value="neutral">THEKPER Neutral</option><option value="arcade">Tetris Neon</option><option value="calm">Warm Blocks</option><option value="light">Soft Grid</option></select>
             <button type="button" onClick={() => updatePreferences({ textSize: textSize === "normal" ? "large" : textSize === "large" ? "xlarge" : "normal" })} className={`rounded-lg border px-2.5 py-1 font-semibold ${panelClass}`}>Size: {textSize === "normal" ? "1x" : textSize === "large" ? "1.2x" : "1.4x"}</button>
@@ -515,13 +548,14 @@ export function BlockQuiz() {
             <div aria-live="polite" className={`ml-auto rounded-lg border px-3 py-1 font-mono text-xs font-bold sm:text-sm ${secondsLeft <= 120 && hasStarted ? "border-rose-400 bg-rose-500 text-white" : theme === "arcade" ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-300" : "border-stone-400 bg-stone-100 text-stone-800"}`}>{formattedTimer}</div>
           </div>
         </div>
+        {musicMessage && <p role="status" className="mx-auto mt-2 max-w-7xl text-xs font-semibold text-amber-700 print-hidden">{musicMessage}</p>}
       </header>
 
-      <main className="mx-auto max-w-7xl px-3 py-3">
+      <main className="mx-auto max-w-7xl px-3 py-3 print:max-w-none print:p-0">
         {!hasStarted ? (
           <ThekperHome profiles={profiles} activeProfile={activeProfile} isLoaded={isLoaded} storageAvailable={storageAvailable} onCreateProfile={createProfile} onSignIn={signIn} onSignOut={signOut} onAvatarChange={changeAvatar} onPreferencesChange={updatePreferences} onStart={handleStartQuiz} />
         ) : isSubmitted ? (
-          <QuizResults reward={<ScoreJar answers={lockedAnswers} tokens={jarTokenCount(lockedCount, matchedCount, true)} jarToken={jarToken} onTokenChange={setJarToken} panelClass={panelClass} />} studentName={studentName} matchedCount={matchedCount} lockedCount={lockedCount} timeUsedLabel={timeUsedLabel} focusNotes={focusNotes} badgeTitle={badgeTitle} answers={lockedAnswers} panelClass={panelClass} onFeedback={saveFeedback} onHome={handleReturnHome} />
+          <QuizResults attemptId={attemptIdRef.current ?? ""} completedAt={resultCompletedAt} preferences={currentPreferences} activity={activeProfile?.activity ?? []} reward={<ScoreJar answers={lockedAnswers} tokens={jarTokenCount(matchedCount, true)} jarToken={jarToken} onTokenChange={handleJarTokenChange} panelClass={panelClass} />} studentName={studentName} matchedCount={matchedCount} lockedCount={lockedCount} timeUsedLabel={timeUsedLabel} focusNotes={focusNotes} badgeTitle={badgeTitle} answers={lockedAnswers} panelClass={panelClass} onFeedback={saveFeedback} onHome={handleReturnHome} />
         ) : (
           <div className="space-y-2.5">
             <div className={`rounded-xl border px-3 py-2 ${panelClass}`}>
@@ -565,7 +599,7 @@ export function BlockQuiz() {
                       <li key={i}>{line}</li>
                     ))}
                   </ul>
-                  {scenarioVisuals && <ScenarioVisual questionNumber={currentQuestion.qNumber} title={currentQuestion.situationTitle} />}
+                  {scenarioVisuals && !minimalistMode && <ScenarioVisual questionNumber={currentQuestion.qNumber} title={currentQuestion.situationTitle} />}
                 </div>
 
                 <div
@@ -664,7 +698,6 @@ export function BlockQuiz() {
                 </div>
                 <p className="mt-3 text-[11px] opacity-70">{lockedCount}/10 blocks placed. Unplaced items stay open until you submit.</p>
               </aside>
-              <div className="lg:col-span-12"><ScoreJar answers={lockedAnswers} tokens={jarTokenCount(lockedCount, matchedCount, false)} jarToken={jarToken} onTokenChange={setJarToken} panelClass={panelClass} /></div>
             </div>
           </div>
         )}
@@ -674,7 +707,7 @@ export function BlockQuiz() {
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4" role="presentation">
           <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" className="w-full max-w-md rounded-2xl bg-white p-5 text-stone-900 shadow-2xl">
             <h2 id="confirm-title" className="text-lg font-bold">{confirmDialog === "reset" ? "Start fresh?" : "Submit your exam?"}</h2>
-            <p className="mt-2 text-sm">{confirmDialog === "reset" ? "This clears your placed blocks, timer and score jar for this exam on this device. Your profile, settings and activity log stay." : `You placed ${lockedCount} of 10 blocks. After submitting, you'll see your answers next to the answer key.`}</p>
+            <p className="mt-2 text-sm">{confirmDialog === "reset" ? "This clears your placed blocks, timer and unsubmitted results for this exam on this device. Your profile, settings, saved attempts and activity log stay." : `You placed ${lockedCount} of 10 blocks. After submitting, you'll see your answers next to the answer key.`}</p>
             <div className="mt-4 flex justify-end gap-2">
               <button type="button" autoFocus onClick={() => setConfirmDialog(null)} className="rounded-xl border border-stone-400 px-4 py-2 text-sm font-bold">{confirmDialog === "reset" ? "Keep My Progress" : "Keep Working"}</button>
               <button type="button" onClick={confirmDialog === "reset" ? handleResetProgress : handleSubmitExam} className={`rounded-xl px-4 py-2 text-sm font-bold text-white ${confirmDialog === "reset" ? "bg-rose-600" : "bg-emerald-600"}`}>{confirmDialog === "reset" ? "Yes, Reset Progress" : "Yes, Submit Exam"}</button>

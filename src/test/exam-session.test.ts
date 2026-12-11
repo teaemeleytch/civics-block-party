@@ -20,9 +20,13 @@ describe("speech draft matching", () => {
 });
 
 describe("score jar", () => {
-  it("adds a token per placed block and a bonus per match only after submitting", () => {
-    expect(jarTokenCount(4, 3, false)).toBe(4);
-    expect(jarTokenCount(10, 7, true)).toBe(17);
+  it("stays empty during the exam even when blocks are placed", () => {
+    expect(jarTokenCount(4, false)).toBe(0);
+  });
+
+  it("awards exactly one token per verified answer-key match after submitting", () => {
+    expect(jarTokenCount(7, true)).toBe(7);
+    expect(jarTokenCount(0, true)).toBe(0);
   });
 });
 

@@ -1,7 +1,9 @@
 import { useId, useState, type FormEvent } from "react";
-import { BookOpen, Check, Clock3, Eye, MessageSquareText, Mic2, MousePointer2, Volume2 } from "lucide-react";
-import { AVATAR_PRESETS, type LearnerProfile, type UDLPreferences } from "@/lib/learner-profiles";
+import { BookOpen, Check, Clock3, Eye, MessageSquareText, Mic2, MousePointer2, Printer, Volume2 } from "lucide-react";
+import { AVATAR_PRESETS, DEFAULT_PREFERENCES, type LearnerProfile, type UDLPreferences } from "@/lib/learner-profiles";
 import { LearnerAvatar } from "./LearnerAvatar";
+import { MusicControls } from "./MusicControls";
+import { ProfilePrintSummary } from "./PrintableSummary";
 
 interface HomeProps {
   profiles: LearnerProfile[];
@@ -29,11 +31,13 @@ export function PreferenceControls({ preferences, onChange }: { preferences: UDL
   return (
     <div className="space-y-3">
       <div className="grid gap-2 sm:grid-cols-2">
-        <PreferenceToggle label="Scenario Visuals" description="Simple visual summaries beside each situation." checked={preferences.scenarioVisuals} onChange={(value) => onChange({ scenarioVisuals: value })} />
+        <PreferenceToggle label="Visuals / Photos" description="Show or hide scenario photos and visual cards." checked={preferences.scenarioVisuals} onChange={(value) => onChange({ scenarioVisuals: value })} />
+        <PreferenceToggle label="Simple & Minimalist Mode" description="Reduce badges and decorative cards; keep questions and answer blocks focused." checked={preferences.minimalistMode} onChange={(value) => onChange({ minimalistMode: value })} />
         <PreferenceToggle label="Read Aloud" description="Hear the scenario, question, and answer blocks." checked={preferences.readAloudEnabled} onChange={(value) => onChange({ readAloudEnabled: value })} />
         <PreferenceToggle label="Speech-to-Text" description="Speak an answer instead of dragging, when supported." checked={preferences.speechEnabled} onChange={(value) => onChange({ speechEnabled: value })} />
         <PreferenceToggle label="Game Sound Effects" description="Off by default; enables block and completion sounds." checked={preferences.soundEnabled} onChange={(value) => onChange({ soundEnabled: value })} />
         <PreferenceToggle label="Extra Spacing" description="More space between letters and lines." checked={preferences.extraSpacing} onChange={(value) => onChange({ extraSpacing: value })} />
+        <MusicControls enabled={preferences.musicEnabled} track={preferences.musicTrack} onChange={onChange} />
       </div>
       <div className="grid gap-2 sm:grid-cols-3">
         <label className="text-xs font-bold">Font style
@@ -101,12 +105,13 @@ function ActivityLog({ profile }: { profile: LearnerProfile }) {
   const entries = profile.activity.slice().reverse();
   return (
     <section className="rounded-2xl border border-stone-300 bg-white/85 p-5 text-slate-900">
-      <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-stone-500">Your learning record</p><h2 className="mt-1 font-serif text-2xl">Activity Log</h2></div><Clock3 className="h-6 w-6 text-stone-500" /></div>
+      <div className="flex items-center justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-[0.16em] text-stone-500">Your learning record</p><h2 className="mt-1 font-serif text-2xl">Activity Log</h2></div><div className="flex items-center gap-2"><Clock3 className="h-6 w-6 text-stone-500" /><button type="button" disabled={!profile.attempts.length} onClick={() => window.print()} className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-bold text-white disabled:opacity-40 print-hidden"><Printer className="h-4 w-4" />Print / Save PDF Summary</button></div></div>
       <div className="mt-4 grid grid-cols-3 gap-2 text-center">
         <div className="rounded-xl bg-stone-100 p-3"><div className="text-xl font-extrabold">{profile.attempts.length}</div><div className="text-[11px] uppercase tracking-wide opacity-70">Attempts</div></div>
         <div className="rounded-xl bg-stone-100 p-3"><div className="text-xl font-extrabold">{profile.attempts.length ? Math.max(...profile.attempts.map((attempt) => attempt.score)) : "—"}</div><div className="text-[11px] uppercase tracking-wide opacity-70">Best match</div></div>
         <div className="rounded-xl bg-stone-100 p-3"><div className="text-xl font-extrabold">{profile.feedback.length}</div><div className="text-[11px] uppercase tracking-wide opacity-70">Feedback</div></div>
       </div>
+      {profile.attempts.length > 0 && <p className="mt-3 rounded-xl border border-stone-200 p-3 text-xs">Latest verified score: <strong>{profile.attempts.at(-1)?.score}/10</strong> · Jar tokens earned: <strong>{profile.attempts.at(-1)?.jarTokensEarned ?? profile.attempts.at(-1)?.score}</strong></p>}
       {entries.length ? <ol className="mt-5 space-y-3">{entries.map((entry) => <li key={entry.id} className="border-l-2 border-stone-300 pl-3"><time className="block text-[11px] font-semibold text-stone-500" dateTime={entry.timestamp}>{new Date(entry.timestamp).toLocaleString()}</time><p className="mt-0.5 text-sm">{entry.detail}</p></li>)}</ol> : <p className="mt-4 text-sm opacity-70">Your sign-ins, preferences, attempts, and feedback will appear here.</p>}
     </section>
   );
@@ -118,10 +123,7 @@ export function ThekperHome(props: HomeProps) {
   const [name, setName] = useState("");
   const [avatar, setAvatar] = useState(AVATAR_PRESETS[0] ?? "🦉");
   const [error, setError] = useState("");
-  const preferences = activeProfile?.preferences ?? {
-    theme: "neutral", fontMode: "sans", textSize: "normal", extraSpacing: false,
-    soundEnabled: false, scenarioVisuals: true, readAloudEnabled: true, speechEnabled: true,
-  } satisfies UDLPreferences;
+  const preferences = activeProfile?.preferences ?? DEFAULT_PREFERENCES;
 
   const create = (event: FormEvent) => {
     event.preventDefault();
@@ -137,7 +139,7 @@ export function ThekperHome(props: HomeProps) {
     <section className="mx-auto max-w-3xl rounded-2xl border border-stone-300 bg-white p-5 text-slate-900 shadow-sm sm:p-8">
       <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-700">Pre-Assessment Preference Checkup</p>
       <h2 className="mt-2 font-serif text-3xl">Make this assessment work for you, {activeProfile.name}.</h2>
-      <p className="mt-2 text-sm leading-relaxed opacity-75">Confirm your choices below. You can still change the font, theme, size, and sound from the quiz header.</p>
+      <p className="mt-2 text-sm leading-relaxed opacity-75">Confirm your choices below, including Visuals/Photos, Simple & Minimalist Mode, and Background Music. You can still change the font, theme, size, sound, and music from the quiz header.</p>
       <div className="mt-6"><PreferenceControls preferences={preferences} onChange={props.onPreferencesChange} /></div>
       <div className="mt-6 rounded-xl border border-stone-200 bg-stone-50 p-4 text-sm leading-relaxed"><strong>Ready?</strong> You will answer 10 questions in 20 minutes. You can change, clear, or revisit any block until you press Submit Exam. Your progress saves automatically if the page reloads. Switching tabs only adds a gentle note; it never locks you out.</div>
       <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-between"><button type="button" onClick={() => setStep("home")} className="rounded-xl border border-stone-400 px-5 py-3 font-bold">Back</button><button type="button" onClick={props.onStart} className="rounded-xl bg-slate-900 px-5 py-3 font-bold text-white hover:bg-slate-700"><Check className="mr-2 inline h-4 w-4" />Confirm & Start Exam</button></div>
@@ -145,7 +147,8 @@ export function ThekperHome(props: HomeProps) {
   );
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[1.35fr_1fr]">
+    <>
+    <div className="grid gap-5 lg:grid-cols-[1.35fr_1fr] print-hidden">
       <div className="space-y-5">
         <section className="rounded-2xl border border-stone-300 bg-white/90 p-5 text-slate-900 shadow-sm sm:p-7">
           <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-700">CESC Block Blast · Questions 1–10</p>
@@ -183,5 +186,7 @@ export function ThekperHome(props: HomeProps) {
         <section className="rounded-2xl border border-stone-300 bg-stone-100/90 p-5 text-slate-900"><Mic2 className="h-5 w-5" /><h2 className="mt-2 font-serif text-xl">A note on voice access</h2><p className="mt-1 text-xs leading-relaxed opacity-75">Voice availability depends on your browser and device. Every voice action has a drag and keyboard alternative.</p></section>
       </div>
     </div>
+    {activeProfile && <ProfilePrintSummary profile={activeProfile} />}
+    </>
   );
 }

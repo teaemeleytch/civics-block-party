@@ -6,6 +6,7 @@ import {
   recordAttempt,
   recordFeedback,
   saveProfileStore,
+  updateAttemptJar,
   updatePreferences,
   type ActivityType,
   type FeedbackEntry,
@@ -75,5 +76,9 @@ export function useLearnerProfiles() {
     mutateActive((profile) => recordFeedback(profile, feedback));
   }, [mutateActive]);
 
-  return { profiles, activeProfile, isLoaded, storageAvailable, createProfile, signIn, signOut, changeAvatar, changePreferences, logActivity, saveAttempt, saveFeedback };
+  const changeAttemptJar = useCallback((attemptId: string, jarToken: string) => {
+    mutateActive((profile) => updateAttemptJar(profile, attemptId, jarToken));
+  }, [mutateActive]);
+
+  return { profiles, activeProfile, isLoaded, storageAvailable, createProfile, signIn, signOut, changeAvatar, changePreferences, logActivity, saveAttempt, saveFeedback, changeAttemptJar };
 }

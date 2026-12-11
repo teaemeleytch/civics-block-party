@@ -6,6 +6,7 @@ export interface ExamSession {
   focusNotes: number;
   isSubmitted: boolean;
   completionRecorded: boolean;
+  completedAt?: string;
 }
 
 export interface LearnerProgress {
@@ -55,9 +56,9 @@ export function tokenParts(token: string): { icon: string; label: string } {
   return { icon: "●", label: token };
 }
 
-/** Supportive count: one token per placed block, plus one per matched block after submission. Never negative. */
-export function jarTokenCount(answered: number, matched: number, submitted: boolean): number {
-  return Math.max(0, answered) + (submitted ? Math.max(0, matched) : 0);
+/** Results-only reward: one token per answer verified against the key, never during the exam. */
+export function jarTokenCount(matched: number, submitted: boolean): number {
+  return submitted ? Math.max(0, matched) : 0;
 }
 
 const NUMBER_WORDS: Record<string, number> = { one: 1, first: 1, won: 1, two: 2, second: 2, to: 2, too: 2, three: 3, third: 3, four: 4, fourth: 4, for: 4 };

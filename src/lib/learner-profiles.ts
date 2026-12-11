@@ -1,6 +1,13 @@
 export type ThemeMode = "neutral" | "arcade" | "calm" | "light";
 export type FontMode = "sans" | "dyslexia" | "serif";
 export type TextSizeMode = "normal" | "large" | "xlarge";
+export type MusicTrack = "soft-ambient" | "calm-piano" | "gentle-focus";
+
+export const MUSIC_TRACK_LABELS: Record<MusicTrack, string> = {
+  "soft-ambient": "Soft Ambient",
+  "calm-piano": "Calm Piano",
+  "gentle-focus": "Gentle Focus",
+};
 
 export interface UDLPreferences {
   theme: ThemeMode;
@@ -9,8 +16,11 @@ export interface UDLPreferences {
   extraSpacing: boolean;
   soundEnabled: boolean;
   scenarioVisuals: boolean;
+  minimalistMode: boolean;
   readAloudEnabled: boolean;
   speechEnabled: boolean;
+  musicEnabled: boolean;
+  musicTrack: MusicTrack;
 }
 
 export type ActivityType =
@@ -19,8 +29,11 @@ export type ActivityType =
   | "avatar-updated"
   | "preferences-updated"
   | "exam-started"
+  | "answer-updated"
   | "focus-note"
   | "exam-completed"
+  | "jar-updated"
+  | "progress-reset"
   | "feedback";
 
 export interface ActivityEntry {
@@ -39,10 +52,15 @@ export interface QuizAttempt {
   timeUsedSeconds: number;
   focusNotes: number;
   answers: Record<number, string>;
+  matchedItems: number[];
+  jarTokensEarned: number;
+  jarToken: string;
+  preferences: UDLPreferences;
 }
 
 export interface FeedbackEntry {
   id: string;
+  attemptId?: string;
   createdAt: string;
   rating: number;
   comments: string;
@@ -74,8 +92,11 @@ export const DEFAULT_PREFERENCES: UDLPreferences = {
   extraSpacing: false,
   soundEnabled: false,
   scenarioVisuals: true,
+  minimalistMode: false,
   readAloudEnabled: true,
   speechEnabled: true,
+  musicEnabled: false,
+  musicTrack: "soft-ambient",
 };
 
 export const AVATAR_PRESETS = ["🦉", "🐢", "🦊", "🐼", "🦁", "🐳", "🌱", "⭐"];
@@ -114,13 +135,17 @@ export function updatePreferences(profile: LearnerProfile, patch: Partial<UDLPre
 export function recordAttempt(profile: LearnerProfile, attempt: QuizAttempt): LearnerProfile {
   if (profile.attempts.some((item) => item.id === attempt.id)) return profile;
   const next = { ...profile, attempts: [...profile.attempts, attempt] };
-  return addActivity(next, "exam-completed", `Completed the quiz: ${attempt.score}/${attempt.total} matched, ${attempt.answered}/${attempt.total} answered.`, attempt.completedAt);
+  return addActivity(next, "exam-completed", `Completed the quiz: ${attempt.score}/${attempt.total} matched, ${attempt.answered}/${attempt.total} answered, ${attempt.jarTokensEarned} jar tokens earned.`, attempt.completedAt);
+}
+
+export function updateAttemptJar(profile: LearnerProfile, attemptId: string, jarToken: string): LearnerProfile {
+  return { ...profile, attempts: profile.attempts.map((attempt) => attempt.id === attemptId ? { ...attempt, jarToken } : attempt) };
 }
 
 export function recordFeedback(profile: LearnerProfile, feedback: FeedbackEntry): LearnerProfile {
   if (profile.feedback.some((item) => item.id === feedback.id)) return profile;
   const next = { ...profile, feedback: [...profile.feedback, feedback] };
-  return addActivity(next, "feedback", "Shared respondent feedback and suggestions.", feedback.createdAt);
+  return addActivity(next, "feedback", "Shared respondent feedback and suggestions for the assessment.", feedback.createdAt);
 }
 
 export function loadProfileStore(): ProfileStore {
@@ -130,7 +155,15 @@ export function loadProfileStore(): ProfileStore {
     if (!raw) return { profiles: [], activeProfileId: null };
     const parsed = JSON.parse(raw) as Partial<ProfileStore>;
     if (!Array.isArray(parsed.profiles)) return { profiles: [], activeProfileId: null };
-    const profiles = parsed.profiles.filter((profile): profile is LearnerProfile => Boolean(profile && typeof profile.id === "string" && typeof profile.name === "string"));
+    const profiles = parsed.profiles
+      .filter((profile): profile is LearnerProfile => Boolean(profile && typeof profile.id === "string" && typeof profile.name === "string"))
+      .map((profile) => ({
+        ...profile,
+        preferences: { ...DEFAULT_PREFERENCES, ...profile.preferences },
+        attempts: Array.isArray(profile.attempts) ? profile.attempts : [],
+        feedback: Array.isArray(profile.feedback) ? profile.feedback : [],
+        activity: Array.isArray(profile.activity) ? profile.activity : [],
+      }));
     const activeProfileId = profiles.some((profile) => profile.id === parsed.activeProfileId) ? (parsed.activeProfileId ?? null) : null;
     return { profiles, activeProfileId };
   } catch {
