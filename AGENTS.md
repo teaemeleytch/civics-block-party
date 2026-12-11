@@ -28,3 +28,7 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Project rules
+- Exam progress and Score Jar token live in `src/lib/exam-session.ts` (localStorage, keyed by learner profile id); profiles stay in `src/lib/learner-profiles.ts`. Why: keeps profile records separate from in-progress exam state.
+- Speech matching (`matchSpokenOption`) never favors the correct answer and returns null rather than guessing. Why: speech must only propose a draft the student confirms.

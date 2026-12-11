@@ -7,6 +7,8 @@ import { LearnerAvatar } from "./LearnerAvatar";
 import { ScenarioVisual } from "./ScenarioVisual";
 import { ThekperHome } from "./ThekperHome";
 import { QuizResults } from "./QuizResults";
+import { ScoreJar } from "./ScoreJar";
+import { DEFAULT_PROGRESS, jarTokenCount, loadProgress, matchSpokenOption, saveProgress } from "@/lib/exam-session";
 
 interface DragState {
   optionText: string;
@@ -91,6 +93,12 @@ export function BlockQuiz() {
   const [readAloudEnabled, setReadAloudEnabled] = useState(true);
   const [speechEnabled, setSpeechEnabled] = useState(true);
   const [isSpeaking, setIsSpeaking] = useState(false);
+  const [jarToken, setJarToken] = useState(DEFAULT_PROGRESS.jarToken);
+  const [speechDraft, setSpeechDraft] = useState<number | null>(null);
+  const [speechSupported, setSpeechSupported] = useState(true);
+  const [micBlocked, setMicBlocked] = useState(false);
+  const [confirmDialog, setConfirmDialog] = useState<"reset" | "submit" | null>(null);
+  const restoredForRef = useRef<string | null>(null);
 
   const blankSlotRef = useRef<HTMLSpanElement | null>(null);
   const [dragState, setDragState] = useState<DragState | null>(null);
@@ -131,15 +139,40 @@ export function BlockQuiz() {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
           window.clearInterval(interval);
-          setIsSubmitted(true);
-          playSound("finish");
+          setFocusMessage("Time is up. Review your blocks and press Submit Exam when you are ready.");
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(interval);
-  }, [hasStarted, isSubmitted, playSound]);
+  }, [hasStarted, isSubmitted]);
+
+  useEffect(() => {
+    const w = window as unknown as { SpeechRecognition?: unknown; webkitSpeechRecognition?: unknown };
+    setSpeechSupported(Boolean(w.SpeechRecognition || w.webkitSpeechRecognition));
+  }, []);
+
+  // Restore saved exam progress and jar for the signed-in learner after reloads.
+  useEffect(() => {
+    if (!isLoaded) return;
+    const id = activeProfile?.id ?? null;
+    if (restoredForRef.current === id) return;
+    restoredForRef.current = id;
+    if (!id) return;
+    const { session, jarToken: savedToken } = loadProgress(id);
+    setJarToken(savedToken);
+    if (!session) return;
+    attemptIdRef.current = session.attemptId;
+    completionRecordedRef.current = session.completionRecorded;
+    setCurrentIndex(Math.min(Math.max(0, session.currentIndex), QUESTIONS_1_TO_10.length - 1));
+    setLockedAnswers(session.answers);
+    setSecondsLeft(session.secondsLeft);
+    setFocusNotes(session.focusNotes);
+    setIsSubmitted(session.isSubmitted);
+    setHasStarted(true);
+  }, [isLoaded, activeProfile?.id]);
+
 
   const stopSpeech = useCallback(() => {
     if ("speechSynthesis" in window) window.speechSynthesis.cancel();
@@ -174,6 +207,15 @@ export function BlockQuiz() {
     changePreferences(patch);
   };
 
+  useEffect(() => {
+    const id = activeProfile?.id;
+    if (!id || restoredForRef.current !== id) return;
+    const session = hasStarted && attemptIdRef.current
+      ? { attemptId: attemptIdRef.current, currentIndex, answers: lockedAnswers, secondsLeft, focusNotes, isSubmitted, completionRecorded: isSubmitted }
+      : null;
+    saveProgress(id, { session, jarToken });
+  }, [activeProfile?.id, hasStarted, currentIndex, lockedAnswers, secondsLeft, focusNotes, isSubmitted, jarToken]);
+
   const handleStartQuiz = () => {
     if (!activeProfile) return;
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -187,6 +229,7 @@ export function BlockQuiz() {
     setAutoFlyingBlock(null);
     setFocusNotes(0);
     setFocusMessage("");
+    setSpeechDraft(null);
     attemptIdRef.current = crypto.randomUUID();
     completionRecordedRef.current = false;
     logActivity("exam-started", "Started the 10-question CESC Block Blast assessment.");
@@ -202,6 +245,15 @@ export function BlockQuiz() {
     setLockedAnswers({});
     setDragState(null);
     setFocusMessage("");
+    setSpeechDraft(null);
+    setSpokenTranscript("");
+    attemptIdRef.current = null;
+  };
+
+  const handleResetProgress = () => {
+    setConfirmDialog(null);
+    logActivity("exam-started", "Started fresh: cleared saved exam progress on this device.");
+    handleReturnHome();
   };
 
   const handleReadAloud = () => {
@@ -229,8 +281,9 @@ export function BlockQuiz() {
 
   const commitBlockToMissingSlot = useCallback(
     (optionText: string) => {
-      if (isSubmitted || lockedAnswers[currentQuestion.qNumber]) return;
+      if (isSubmitted) return;
       stopSpeech();
+      setSpeechDraft(null);
       setAutoFlyingBlock(optionText);
       playSound("blast");
       window.setTimeout(() => {
@@ -238,18 +291,27 @@ export function BlockQuiz() {
         setAutoFlyingBlock(null);
       }, 360);
     },
-    [currentQuestion.qNumber, isSubmitted, lockedAnswers, playSound, stopSpeech],
+    [currentQuestion.qNumber, isSubmitted, playSound, stopSpeech],
   );
 
+  const clearBlock = () => {
+    setLockedAnswers((prev) => {
+      const next = { ...prev };
+      delete next[currentQuestion.qNumber];
+      return next;
+    });
+  };
+
   const handleVoiceAnswer = () => {
-    if (isLocked || isSubmitted || autoFlyingBlock) return;
+    if (isSubmitted || autoFlyingBlock || isListening) return;
     const w = window as unknown as {
       SpeechRecognition?: new () => SpeechRecognition;
       webkitSpeechRecognition?: new () => SpeechRecognition;
     };
     const SpeechRec = w.SpeechRecognition || w.webkitSpeechRecognition;
     if (!SpeechRec) {
-      setSpokenTranscript("Voice input is not supported in this browser. Drag a block instead.");
+      setSpeechSupported(false);
+      setSpokenTranscript("Voice input isn't available in this browser. You can drag, tap, or use the keyboard to place a block.");
       return;
     }
     stopSpeech();
@@ -258,38 +320,26 @@ export function BlockQuiz() {
     recognition.interimResults = false;
     recognition.maxAlternatives = 1;
     setIsListening(true);
-    setSpokenTranscript("Listening... speak your answer block.");
+    setSpeechDraft(null);
+    setSpokenTranscript('Listening… say a block number (like "block two") or words from the answer.');
     playSound("pickup");
 
     recognition.onresult = (event: SpeechRecognitionEvent) => {
       const transcript = event.results[0]?.[0]?.transcript?.toLowerCase().trim() ?? "";
+      const match = matchSpokenOption(transcript, currentQuestion.options);
+      if (match === null) {
+        setSpokenTranscript(`Heard: "${transcript}" — no block matched. Try again or pick a block yourself.`);
+        return;
+      }
       setSpokenTranscript(`Heard: "${transcript}"`);
-      let bestOption = currentQuestion.options[0] ?? "";
-      let bestScore = -1;
-      currentQuestion.options.forEach((opt) => {
-        const lowerOpt = opt.toLowerCase();
-        let score = 0;
-        if (transcript && lowerOpt.includes(transcript)) score += 10;
-        transcript
-          .split(/\s+/)
-          .filter((wd) => wd.length > 2)
-          .forEach((wd) => {
-            if (lowerOpt.includes(wd)) score += 2;
-          });
-        if (opt === currentQuestion.correctAnswer) {
-          currentQuestion.speechKeywords.forEach((kw) => {
-            if (transcript.includes(kw.toLowerCase())) score += 3;
-          });
-        }
-        if (score > bestScore) {
-          bestScore = score;
-          bestOption = opt;
-        }
-      });
-      commitBlockToMissingSlot(bestOption);
+      setSpeechDraft(match);
     };
-    recognition.onerror = () => {
-      setSpokenTranscript("Could not catch voice clearly. Try again or drag a block.");
+    recognition.onerror = (event) => {
+      const code = event.error;
+      if (code === "not-allowed" || code === "service-not-allowed") {
+        setMicBlocked(true);
+        setSpokenTranscript("Microphone permission is off. Allow the microphone in your browser, or pick a block by dragging or tapping.");
+      } else setSpokenTranscript("Could not catch that clearly. Try again or pick a block yourself.");
       setIsListening(false);
     };
     recognition.onend = () => setIsListening(false);
@@ -333,23 +383,26 @@ export function BlockQuiz() {
   }, [dragState, checkOverBlank, commitBlockToMissingSlot, playSound]);
 
   const handleBlockPointerDown = (e: React.PointerEvent<HTMLDivElement>, optionText: string) => {
-    if (isLocked || isSubmitted || autoFlyingBlock) return;
+    if (isSubmitted || autoFlyingBlock) return;
     e.preventDefault();
     playSound("pickup");
     setDragState({ optionText, x: e.clientX, y: e.clientY, overBlank: checkOverBlank(e.clientX, e.clientY) });
   };
 
-  const handleNext = () => {
-    if (!isLocked) return;
+  const goTo = (index: number) => {
     window.scrollTo({ top: 0, behavior: "auto" });
     stopSpeech();
     setSpokenTranscript("");
-    if (currentIndex < QUESTIONS_1_TO_10.length - 1) {
-      setCurrentIndex((prev) => prev + 1);
-    } else {
-      setIsSubmitted(true);
-      playSound("finish");
-    }
+    setSpeechDraft(null);
+    setCurrentIndex(Math.min(Math.max(0, index), QUESTIONS_1_TO_10.length - 1));
+  };
+
+  const handleSubmitExam = () => {
+    setConfirmDialog(null);
+    stopSpeech();
+    setSpeechDraft(null);
+    setIsSubmitted(true);
+    playSound("finish");
   };
 
   const formattedTimer = useMemo(() => {
@@ -453,11 +506,12 @@ export function BlockQuiz() {
           </div>
           <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
             {hasStarted && !isSubmitted && readAloudEnabled && <button type="button" onClick={handleReadAloud} className="rounded-lg bg-sky-500 px-2.5 py-1 font-bold text-slate-950 hover:bg-sky-400">{isSpeaking ? "Stop Voice" : "Read Aloud"}</button>}
-            {hasStarted && !isSubmitted && speechEnabled && <button type="button" onClick={handleVoiceAnswer} disabled={isLocked || Boolean(autoFlyingBlock)} className={`rounded-lg px-2.5 py-1 font-bold ${isListening ? "bg-rose-500 text-white" : "bg-fuchsia-500 text-white hover:bg-fuchsia-400 disabled:opacity-40"}`}>{isListening ? "Listening..." : "Speak Answer"}</button>}
+            {hasStarted && !isSubmitted && speechEnabled && <button type="button" onClick={handleVoiceAnswer} disabled={Boolean(autoFlyingBlock) || isListening} title={!speechSupported ? "Voice input isn't available in this browser" : micBlocked ? "Microphone permission is off" : undefined} className={`rounded-lg px-2.5 py-1 font-bold ${isListening ? "bg-rose-500 text-white" : !speechSupported || micBlocked ? "border border-dashed border-fuchsia-400 text-fuchsia-600" : "bg-fuchsia-500 text-white hover:bg-fuchsia-400 disabled:opacity-40"}`}>{isListening ? "Listening..." : !speechSupported ? "Speak Answer (unavailable)" : micBlocked ? "Speak Answer (mic off)" : "Speak Answer"}</button>}
             <button type="button" onClick={() => updatePreferences({ soundEnabled: !soundEnabled })} className={`rounded-lg border px-2.5 py-1 font-semibold ${panelClass}`}>SFX: {soundEnabled ? "On" : "Off"}</button>
             <select aria-label="Font style" value={fontMode} onChange={(event) => updatePreferences({ fontMode: event.target.value as FontMode })} className={`rounded-lg border px-2 py-1 text-xs font-semibold ${theme === "arcade" ? "border-slate-500/40 bg-slate-800 text-white" : "border-stone-400 bg-white text-stone-900"}`}><option value="sans">Sans Font</option><option value="dyslexia">Dyslexia Font</option><option value="serif">Serif Font</option></select>
             <select aria-label="Color theme" value={theme} onChange={(event) => updatePreferences({ theme: event.target.value as ThemeMode })} className={`rounded-lg border px-2 py-1 text-xs font-semibold ${theme === "arcade" ? "border-slate-500/40 bg-slate-800 text-white" : "border-stone-400 bg-white text-stone-900"}`}><option value="neutral">THEKPER Neutral</option><option value="arcade">Tetris Neon</option><option value="calm">Warm Blocks</option><option value="light">Soft Grid</option></select>
             <button type="button" onClick={() => updatePreferences({ textSize: textSize === "normal" ? "large" : textSize === "large" ? "xlarge" : "normal" })} className={`rounded-lg border px-2.5 py-1 font-semibold ${panelClass}`}>Size: {textSize === "normal" ? "1x" : textSize === "large" ? "1.2x" : "1.4x"}</button>
+            {activeProfile && (hasStarted || isSubmitted) && <button type="button" onClick={() => setConfirmDialog("reset")} className="rounded-lg border border-rose-400 px-2.5 py-1 font-semibold text-rose-600">Start Fresh / Reset Progress</button>}
             <div aria-live="polite" className={`ml-auto rounded-lg border px-3 py-1 font-mono text-xs font-bold sm:text-sm ${secondsLeft <= 120 && hasStarted ? "border-rose-400 bg-rose-500 text-white" : theme === "arcade" ? "border-cyan-400/60 bg-cyan-500/15 text-cyan-300" : "border-stone-400 bg-stone-100 text-stone-800"}`}>{formattedTimer}</div>
           </div>
         </div>
@@ -467,14 +521,13 @@ export function BlockQuiz() {
         {!hasStarted ? (
           <ThekperHome profiles={profiles} activeProfile={activeProfile} isLoaded={isLoaded} storageAvailable={storageAvailable} onCreateProfile={createProfile} onSignIn={signIn} onSignOut={signOut} onAvatarChange={changeAvatar} onPreferencesChange={updatePreferences} onStart={handleStartQuiz} />
         ) : isSubmitted ? (
-          <QuizResults studentName={studentName} matchedCount={matchedCount} lockedCount={lockedCount} timeUsedLabel={timeUsedLabel} focusNotes={focusNotes} badgeTitle={badgeTitle} answers={lockedAnswers} panelClass={panelClass} onFeedback={saveFeedback} onHome={handleReturnHome} />
+          <QuizResults reward={<ScoreJar answers={lockedAnswers} tokens={jarTokenCount(lockedCount, matchedCount, true)} jarToken={jarToken} onTokenChange={setJarToken} panelClass={panelClass} />} studentName={studentName} matchedCount={matchedCount} lockedCount={lockedCount} timeUsedLabel={timeUsedLabel} focusNotes={focusNotes} badgeTitle={badgeTitle} answers={lockedAnswers} panelClass={panelClass} onFeedback={saveFeedback} onHome={handleReturnHome} />
         ) : (
           <div className="space-y-2.5">
             <div className={`rounded-xl border px-3 py-2 ${panelClass}`}>
               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                 <span>
-                  <strong>Rules:</strong> Drag an uncolored block into the <strong>[MISSING BLOCK]</strong>—or click <strong>Speak Answer</strong>—to make the
-                  block whole and lock it. No undo or going back.
+                  <strong>Rules:</strong> Drag or tap a block into the <strong>[MISSING BLOCK]</strong>, or use <strong>Speak Answer</strong> and confirm the spoken draft. You can change or clear any block and move between items until you press <strong>Submit Exam</strong>.
                 </span>
                 {spokenTranscript && <span className="rounded bg-fuchsia-500/20 px-2 py-0.5 font-semibold text-fuchsia-500">{spokenTranscript}</span>}
                 {focusMessage && <span aria-live="polite" className="rounded bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-600">{focusMessage}</span>}
@@ -484,14 +537,18 @@ export function BlockQuiz() {
                   const done = Boolean(lockedAnswers[q.qNumber]);
                   const active = idx === currentIndex;
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={q.qNumber}
+                      onClick={() => goTo(idx)}
+                      aria-current={active ? "step" : undefined}
+                      aria-label={`Go to question ${q.qNumber}${done ? " (placed)" : ""}`}
                       className={`rounded-lg border py-1 text-center text-xs font-extrabold ${
                         done ? q.tetrominoClass : active ? "border-cyan-400 bg-cyan-500/20 text-cyan-200 ring-2 ring-cyan-400/60" : "border-slate-600/50 opacity-50"
                       }`}
                     >
                       Q{q.qNumber}
-                    </div>
+                    </button>
                   );
                 })}
               </div>
@@ -517,7 +574,7 @@ export function BlockQuiz() {
                   <div>
                     <div className="flex flex-wrap items-center justify-between gap-1 text-xs font-extrabold uppercase tracking-wider">
                       <span>Question Block #{currentQuestion.qNumber}</span>
-                      <span>{isWholeBlock ? "Whole Block Completed & Locked!" : "Missing Block Slot — Drop or Speak Answer"}</span>
+                      <span>{isWholeBlock ? "Block placed — change or clear it anytime" : "Missing Block Slot — Drop, Tap or Speak"}</span>
                     </div>
                     <div className="mt-2.5 font-bold leading-relaxed">
                       <span>{currentQuestion.questionBeforeBlank}</span>
@@ -538,20 +595,27 @@ export function BlockQuiz() {
                       <span>{currentQuestion.questionAfterBlank}</span>
                     </div>
                   </div>
-                  <div className="mt-4 flex items-center justify-between gap-2 border-t border-current/15 pt-2">
-                    <span className="text-xs font-semibold opacity-85">
-                      {isLocked ? "Block locked (touch-move rule)." : "Drag a block from the right or use Speak Answer."}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!isLocked}
-                      onClick={handleNext}
-                      className={`shrink-0 rounded-xl px-4 py-2 text-xs font-extrabold transition sm:text-sm ${
-                        isLocked ? "bg-slate-950 text-white shadow hover:bg-slate-800" : "cursor-not-allowed bg-slate-500/30 opacity-50"
-                      }`}
-                    >
-                      {currentIndex < QUESTIONS_1_TO_10.length - 1 ? "Next Question →" : "Finish & See Results"}
-                    </button>
+                  {speechDraft !== null && currentQuestion.options[speechDraft] && (
+                    <div role="status" className="mt-4 rounded-xl border-2 border-dashed border-fuchsia-500 bg-fuchsia-500/10 p-3 text-stone-900">
+                      <div className="text-[11px] font-extrabold uppercase tracking-wider text-fuchsia-700">Spoken Draft Preview — not placed yet</div>
+                      <p className="mt-1 font-semibold">Block {speechDraft + 1}: {currentQuestion.options[speechDraft]}</p>
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button type="button" onClick={() => commitBlockToMissingSlot(currentQuestion.options[speechDraft] ?? "")} className="rounded-lg bg-fuchsia-600 px-3 py-1.5 text-xs font-extrabold text-white">Confirm / Place Draft</button>
+                        <button type="button" onClick={() => { setSpeechDraft(null); setSpokenTranscript(""); }} className="rounded-lg border border-stone-400 px-3 py-1.5 text-xs font-bold">Discard Draft</button>
+                      </div>
+                      <p className="mt-1.5 text-[11px] opacity-75">Or pick a different block yourself on the right.</p>
+                    </div>
+                  )}
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-current/15 pt-2">
+                    <div className="flex flex-wrap gap-2">
+                      <button type="button" onClick={() => goTo(currentIndex - 1)} disabled={currentIndex === 0} className="rounded-xl border border-current/30 px-3 py-2 text-xs font-bold disabled:opacity-40">← Previous</button>
+                      {isLocked && <button type="button" onClick={clearBlock} className="rounded-xl border border-current/30 px-3 py-2 text-xs font-bold">Clear Block</button>}
+                    </div>
+                    {currentIndex < QUESTIONS_1_TO_10.length - 1 ? (
+                      <button type="button" onClick={() => goTo(currentIndex + 1)} className="shrink-0 rounded-xl bg-slate-950 px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-slate-800 sm:text-sm">Next Question →</button>
+                    ) : (
+                      <button type="button" onClick={() => setConfirmDialog("submit")} className="shrink-0 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow hover:bg-emerald-500 sm:text-sm">Submit Exam</button>
+                    )}
                   </div>
                 </div>
               </section>
@@ -559,7 +623,7 @@ export function BlockQuiz() {
               <aside className={`rounded-2xl border p-4 shadow-md lg:col-span-5 ${panelClass}`}>
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-extrabold sm:text-base">Answer Blocks</h2>
-                  <span className="text-xs opacity-75">{isLocked ? "Locked" : "Uncolored until placed"}</span>
+                  <span className="text-xs opacity-75">{isLocked ? "Pick another to change" : "Uncolored until placed"}</span>
                 </div>
                 <div className="mt-2.5 grid grid-cols-1 gap-2.5">
                   {currentQuestion.options.map((opt, idx) => {
@@ -569,11 +633,12 @@ export function BlockQuiz() {
                       <div
                         key={opt}
                         role="button"
-                        tabIndex={isLocked || isSubmitted ? -1 : 0}
-                        aria-disabled={isLocked || isSubmitted}
+                        tabIndex={0}
+                        aria-pressed={isPlacedHere}
+                        aria-label={`Block ${idx + 1}: ${opt}`}
                         onPointerDown={(e) => handleBlockPointerDown(e, opt)}
                         onKeyDown={(e) => {
-                          if ((e.key === "Enter" || e.key === " ") && !isLocked && !autoFlyingBlock) {
+                          if ((e.key === "Enter" || e.key === " ") && !autoFlyingBlock) {
                             e.preventDefault();
                             commitBlockToMissingSlot(opt);
                           }
@@ -581,25 +646,42 @@ export function BlockQuiz() {
                         className={`touch-none rounded-xl border-2 p-3 transition-all ${
                           isPlacedHere
                             ? `${currentQuestion.tetrominoClass} scale-[1.01]`
+                            : speechDraft !== null && currentQuestion.options[speechDraft] === opt
+                              ? "border-dashed border-fuchsia-500 bg-fuchsia-500/10 ring-2 ring-fuchsia-400"
                             : theme === "arcade"
                               ? "border-slate-600 bg-slate-800/90 text-slate-200 hover:border-cyan-400"
                               : "border-stone-400 bg-stone-100 text-stone-900 hover:border-sky-600"
-                        } ${isDraggingThis ? "opacity-35" : "opacity-100"} ${isLocked ? "cursor-default" : "cursor-grab active:cursor-grabbing"}`}
+                        } ${isDraggingThis ? "opacity-35" : "opacity-100"} cursor-grab active:cursor-grabbing`}
                       >
                         <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider opacity-80">
                           <span>Block {idx + 1}</span>
-                          <span>{isPlacedHere ? "Connected!" : "Drag to Missing Block"}</span>
+                          <span>{isPlacedHere ? "Placed" : speechDraft !== null && currentQuestion.options[speechDraft] === opt ? "Spoken Draft" : "Drag or press Enter"}</span>
                         </div>
                         <div className="mt-1 font-semibold leading-snug">{opt}</div>
                       </div>
                     );
                   })}
                 </div>
+                <p className="mt-3 text-[11px] opacity-70">{lockedCount}/10 blocks placed. Unplaced items stay open until you submit.</p>
               </aside>
+              <div className="lg:col-span-12"><ScoreJar answers={lockedAnswers} tokens={jarTokenCount(lockedCount, matchedCount, false)} jarToken={jarToken} onTokenChange={setJarToken} panelClass={panelClass} /></div>
             </div>
           </div>
         )}
       </main>
+
+      {confirmDialog && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-950/50 p-4" role="presentation">
+          <div role="alertdialog" aria-modal="true" aria-labelledby="confirm-title" className="w-full max-w-md rounded-2xl bg-white p-5 text-stone-900 shadow-2xl">
+            <h2 id="confirm-title" className="text-lg font-bold">{confirmDialog === "reset" ? "Start fresh?" : "Submit your exam?"}</h2>
+            <p className="mt-2 text-sm">{confirmDialog === "reset" ? "This clears your placed blocks, timer and score jar for this exam on this device. Your profile, settings and activity log stay." : `You placed ${lockedCount} of 10 blocks. After submitting, you'll see your answers next to the answer key.`}</p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button type="button" autoFocus onClick={() => setConfirmDialog(null)} className="rounded-xl border border-stone-400 px-4 py-2 text-sm font-bold">{confirmDialog === "reset" ? "Keep My Progress" : "Keep Working"}</button>
+              <button type="button" onClick={confirmDialog === "reset" ? handleResetProgress : handleSubmitExam} className={`rounded-xl px-4 py-2 text-sm font-bold text-white ${confirmDialog === "reset" ? "bg-rose-600" : "bg-emerald-600"}`}>{confirmDialog === "reset" ? "Yes, Reset Progress" : "Yes, Submit Exam"}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {dragState && (
         <div

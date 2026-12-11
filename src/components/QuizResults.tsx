@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { CheckCircle2, MessageSquareText, XCircle } from "lucide-react";
 import type { FeedbackEntry } from "@/lib/learner-profiles";
 import { QUESTIONS_1_TO_10 } from "./quiz-questions";
@@ -14,9 +14,10 @@ interface ResultsProps {
   panelClass: string;
   onFeedback: (feedback: FeedbackEntry) => void;
   onHome: () => void;
+  reward?: ReactNode;
 }
 
-export function QuizResults({ studentName, matchedCount, lockedCount, timeUsedLabel, focusNotes, badgeTitle, answers, panelClass, onFeedback, onHome }: ResultsProps) {
+export function QuizResults({ studentName, matchedCount, lockedCount, timeUsedLabel, focusNotes, badgeTitle, answers, panelClass, onFeedback, onHome, reward }: ResultsProps) {
   const [rating, setRating] = useState(0);
   const [comments, setComments] = useState("");
   const [suggestions, setSuggestions] = useState("");
@@ -45,15 +46,16 @@ export function QuizResults({ studentName, matchedCount, lockedCount, timeUsedLa
           </div>
         </div>
         <div className="mt-4 grid grid-cols-5 gap-2 sm:grid-cols-10">{QUESTIONS_1_TO_10.map((question) => { const answer = answers[question.qNumber]; return <div key={question.qNumber} className={`rounded-xl border-2 p-2 text-center text-xs font-bold ${answer ? question.tetrominoClass : "border-dashed border-slate-500 opacity-50"}`}><div>Q{question.qNumber}</div><div className="text-[10px]">{answer ? "Whole" : "Open"}</div></div>; })}</div>
-        <h3 className="mt-6 text-lg font-bold">Answer explanations</h3>
+        <h3 className="mt-6 text-lg font-bold">Your answers, answer key & explanations</h3>
         <p className="mt-1 text-xs opacity-75">Matched means your block was correct. Unmatched means your locked block was different from the best answer.</p>
         <div className="mt-3 space-y-3">{QUESTIONS_1_TO_10.map((question) => {
           const chosen = answers[question.qNumber];
           const correct = chosen === question.correctAnswer;
-          return <article key={question.qNumber} className="rounded-xl border border-slate-500/30 p-4 text-xs sm:text-sm"><div className="flex items-start justify-between gap-3 font-bold"><span>Q{question.qNumber}: {question.situationTitle}</span><span className={`flex shrink-0 items-center gap-1 ${correct ? "text-emerald-500" : "text-amber-400"}`}>{correct ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}{correct ? "Matched" : chosen ? "Unmatched" : "Unanswered"}</span></div><p className="mt-2 opacity-90"><strong>Your Block:</strong> {chosen ?? "None"}</p>{!correct && <p className="mt-1 font-semibold text-cyan-500"><strong>Best Block:</strong> {question.correctAnswer}</p>}<p className="mt-2 border-t border-current/10 pt-2 leading-relaxed opacity-80"><strong>Why:</strong> {question.rationale}</p></article>;
+          return <article key={question.qNumber} className="rounded-xl border border-slate-500/30 p-4 text-xs sm:text-sm"><div className="flex items-start justify-between gap-3 font-bold"><span>Q{question.qNumber}: {question.situationTitle}</span><span className={`flex shrink-0 items-center gap-1 ${correct ? "text-emerald-500" : "text-amber-400"}`}>{correct ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}{correct ? "Matched" : chosen ? "Unmatched" : "Unanswered"}</span></div><p className="mt-2 opacity-90"><strong>Your Answer:</strong> {chosen ?? "None"}</p><p className="mt-1 font-semibold text-cyan-600"><strong>Answer Key:</strong> {question.correctAnswer}</p><p className="mt-2 border-t border-current/10 pt-2 leading-relaxed opacity-80"><strong>Why:</strong> {question.rationale}</p></article>;
         })}</div>
       </section>
 
+      {reward}
       <section className={`rounded-2xl border-2 p-5 shadow-xl sm:p-6 ${panelClass}`}>
         <div className="flex items-center gap-2"><MessageSquareText className="h-5 w-5" /><h2 className="text-xl font-bold">Respondent Feedback & Suggestions</h2></div>
         <p className="mt-1 text-xs opacity-75 sm:text-sm">Help improve THEKPER. Your response is saved only to your Learner Profile on this device.</p>
